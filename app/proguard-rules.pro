@@ -1,0 +1,5 @@
+-keep class com.sleepguard.app.service.SleepGuardAccessibilityService { *; }
+-keep class com.sleepguard.app.receiver.SleepGuardDeviceAdminReceiver { *; }
+-keep class com.sleepguard.app.receiver.AlarmReceiver { *; }
+-keep class com.sleepguard.app.receiver.BootReceiver { *; }
+-keep class com.sleepguard.app.service.CloseTaskService { *; }

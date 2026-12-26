@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sg_bg">#0B1020</color>
+    <color name="sg_surface">#141B30</color>
+    <color name="sg_surface_alt">#1C2642</color>
+    <color name="sg_stroke">#263354</color>
+
+    <color name="sg_primary">#818CF8</color>
+    <color name="sg_primary_soft">#252F59</color>
+    <color name="sg_on_primary">#0B1020</color>
+    <color name="sg_accent">#A78BFA</color>
+
+    <color name="sg_text_primary">#F1F5F9</color>
+    <color name="sg_text_secondary">#CBD5E1</color>
+    <color name="sg_text_muted">#94A3B8</color>
+
+    <color name="sg_success">#34D399</color>
+    <color name="sg_success_bg">#11322B</color>
+    <color name="sg_warning">#FBBF24</color>
+    <color name="sg_warning_bg">#362A14</color>
+    <color name="sg_danger">#F87171</color>
+    <color name="sg_danger_bg">#3A1D24</color>
+
+    <color name="sg_ring_track">#243050</color>
+    <color name="sg_ring_start">#818CF8</color>
+    <color name="sg_ring_end">#C084FC</color>
+</resources>

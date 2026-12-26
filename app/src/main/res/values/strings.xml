@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">息屏管家</string>
+    <string name="accessibility_service_label">息屏管家 · 自动强行停止与锁屏</string>
+    <string name="accessibility_service_description">仅在您设定的倒计时或定时计划到达时，自动前往系统应用信息页强行停止您勾选的目标应用（如抖音、抖音精选、小红书等），并在完成后返回桌面及锁屏。其余时间保持完全空闲，不读取或上传任何个人内容。</string>
+    <string name="device_admin_label">息屏管家 · 备用锁屏</string>
+    <string name="device_admin_description">仅在未开启无障碍服务或 Android 8.x 设备上执行锁屏操作，不会修改密码或清除数据。</string>
+
+    <string name="tab_timer">计时</string>
+    <string name="tab_schedule">计划</string>
+    <string name="tab_apps">应用</string>
+    <string name="tab_settings">设置</string>
+</resources>

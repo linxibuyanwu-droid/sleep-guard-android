@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SleepGuard" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/sg_primary</item>
+        <item name="colorOnPrimary">@color/sg_on_primary</item>
+        <item name="colorSecondary">@color/sg_accent</item>
+        <item name="android:colorBackground">@color/sg_bg</item>
+        <item name="colorSurface">@color/sg_surface</item>
+        <item name="colorOnSurface">@color/sg_text_primary</item>
+        <item name="android:statusBarColor">@color/sg_bg</item>
+        <item name="android:navigationBarColor">@color/sg_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <style name="SgCard" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardBackgroundColor">@color/sg_surface</item>
+        <item name="strokeColor">@color/sg_stroke</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cardCornerRadius">18dp</item>
+        <item name="cardElevation">0dp</item>
+    </style>
+</resources>
