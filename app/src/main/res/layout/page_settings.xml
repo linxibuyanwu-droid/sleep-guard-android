@@ -416,7 +416,7 @@
                         android:paddingTop="2dp"
                         android:paddingEnd="8dp"
                         android:paddingBottom="2dp"
-                        android:text="v1.0.1"
+                        android:text="v1.0.2"
                         android:textColor="@color/sg_primary"
                         android:textSize="11sp"
                         android:textStyle="bold" />

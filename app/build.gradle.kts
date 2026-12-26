@@ -10,8 +10,8 @@ android {
         applicationId = "com.sleepguard.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
     }
 
     buildTypes {
@@ -47,8 +47,12 @@ dependencies {
     implementation("androidx.fragment:fragment:1.8.3")
     implementation("androidx.lifecycle:lifecycle-livedata:2.8.6")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // Supply real com.google.common.util.concurrent.ListenableFuture because the offline cache
+    // pins listenablefuture to 9999.0-empty-to-avoid-conflict-with-guava.
+    implementation("com.google.guava:guava:27.0.1-android")
     constraints {
         implementation("com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava")
+        implementation("org.checkerframework:checker-compat-qual:2.5.3")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
         implementation("androidx.arch.core:core-common:2.2.0")
         implementation("androidx.arch.core:core-runtime:2.2.0")
