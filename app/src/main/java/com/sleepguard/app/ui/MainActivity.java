@@ -1,6 +1,9 @@
 package com.sleepguard.app.ui;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -21,9 +24,11 @@ import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -43,9 +48,14 @@ import com.sleepguard.app.core.ScheduleCalculator;
 import com.sleepguard.app.core.ScheduleRule;
 import com.sleepguard.app.data.InstalledAppHelper;
 import com.sleepguard.app.data.SleepGuardPrefs;
+import com.sleepguard.app.overlay.FloatingOverlayManager;
 import com.sleepguard.app.service.CountdownOverlayService;
 import com.sleepguard.app.util.AlarmScheduler;
+import com.sleepguard.app.util.CrashLogger;
 import com.sleepguard.app.util.PermissionHelper;
+import com.sleepguard.app.update.SleepGuardUpdateChecker;
+import com.sleepguard.app.BuildConfig;
+import com.google.android.material.badge.BadgeDrawable;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -118,19 +128,24 @@ public class MainActivity extends AppCompatActivity {
     private MaterialSwitch swGoHome;
     private MaterialSwitch swLockScreen;
     private LinearLayout containerLogs;
+    private TextView tvCrashLog;
+    private TextView tvUpdateBadge;
+    private TextView tvUpdateStatus;
+    private TextView tvUpdateRoute;
 
     private long selectedDurationMillis = 30L * 60_000L;
 
     private final ActivityResultLauncher<String> notificationPermLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 refreshPermissionsUi();
-                refreshTimerUi();
+                refreshTimerStaticCards();
+                refreshCountdownClockOnly();
             });
 
     private final Runnable uiTicker = new Runnable() {
         @Override
         public void run() {
-            refreshTimerUi();
+            refreshCountdownClockOnly();
             uiHandler.postDelayed(this, 1000L);
         }
     };
@@ -139,6 +154,13 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        View rootMain = findViewById(R.id.root_main);
+        ViewCompat.setOnApplyWindowInsetsListener(rootMain, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return windowInsets;
+        });
+
         prefs = new SleepGuardPrefs(this);
         selectedDurationMillis = prefs.getLastPresetMinutes() * 60_000L;
 
@@ -149,6 +171,8 @@ public class MainActivity extends AppCompatActivity {
         setupAppsPage();
         setupSettingsPage();
         loadInstalledAppsAsync();
+        showCrashDialogIfNeeded();
+        SleepGuardUpdateChecker.checkInBackground(this, false, res -> refreshUpdateUi());
     }
 
     @Override
@@ -159,8 +183,10 @@ public class MainActivity extends AppCompatActivity {
         refreshSchedulesUi();
         refreshMilestonesUi();
         refreshLogsUi();
+        refreshCrashLogUi();
+        refreshUpdateUi();
         uiHandler.removeCallbacks(uiTicker);
-        uiHandler.post(uiTicker);
+        uiHandler.postDelayed(uiTicker, 1000L);
     }
 
     @Override
@@ -218,6 +244,10 @@ public class MainActivity extends AppCompatActivity {
         swGoHome = findViewById(R.id.sw_go_home);
         swLockScreen = findViewById(R.id.sw_lock_screen);
         containerLogs = findViewById(R.id.container_logs);
+        tvCrashLog = findViewById(R.id.tv_crash_log);
+        tvUpdateBadge = findViewById(R.id.tv_update_badge);
+        tvUpdateStatus = findViewById(R.id.tv_update_status);
+        tvUpdateRoute = findViewById(R.id.tv_update_route);
     }
 
     private void setupNavigation() {
@@ -363,12 +393,26 @@ public class MainActivity extends AppCompatActivity {
                     .show();
             return;
         }
-        ContextCompat.startForegroundService(
-                this,
-                new Intent(this, CountdownOverlayService.class)
-                        .setAction(CountdownOverlayService.ACTION_PREVIEW_POPUP)
-        );
-        Toast.makeText(this, "已显示悬浮窗预览，可拖动小胶囊或点「收起」关闭", Toast.LENGTH_SHORT).show();
+        try {
+            ContextCompat.startForegroundService(
+                    this,
+                    new Intent(this, CountdownOverlayService.class)
+                            .setAction(CountdownOverlayService.ACTION_PREVIEW_POPUP)
+            );
+            Toast.makeText(this, "已显示悬浮窗预览，可拖动小胶囊或点「收起」关闭", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(this, "previewOverlayService", t);
+            FloatingOverlayManager.get().showOrUpdatePopup(
+                    this,
+                    "剩余时间提醒（预览）",
+                    5 * 60_000L,
+                    "点击「收起」关闭预览",
+                    false,
+                    false,
+                    false
+            );
+            Toast.makeText(this, "已直接显示悬浮预览弹窗", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void startTrialRun() {
@@ -385,6 +429,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshTimerUi() {
+        refreshCountdownClockOnly();
+        refreshTimerStaticCards();
+    }
+
+    private void refreshCountdownClockOnly() {
         long now = System.currentTimeMillis();
         long endMillis = prefs.getCountdownEndMillis();
         long totalMillis = prefs.getCountdownTotalMillis();
@@ -407,6 +456,10 @@ public class MainActivity extends AppCompatActivity {
             layoutTimerIdleActions.setVisibility(View.VISIBLE);
             layoutTimerRunningActions.setVisibility(View.GONE);
         }
+    }
+
+    private void refreshTimerStaticCards() {
+        long now = System.currentTimeMillis();
 
         // Reminder summary
         List<Integer> milestones = prefs.getReminderMilestones();
@@ -647,7 +700,8 @@ public class MainActivity extends AppCompatActivity {
                     editing.daysMask = mask;
                     int preWarn = 10;
                     try {
-                        preWarn = Integer.parseInt(etPreWarn.getText().toString().trim());
+                        CharSequence rawWarn = etPreWarn.getText();
+                        preWarn = Integer.parseInt(rawWarn == null ? "10" : rawWarn.toString().trim());
                     } catch (Exception ignored) {
                     }
                     editing.preWarnSeconds = ReminderConfig.clampPreWarnSeconds(preWarn);
@@ -824,15 +878,32 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadInstalledAppsAsync() {
-        Set<String> selected = prefs.getSelectedApps();
-        Set<String> custom = prefs.getCustomApps();
-        appLoader.execute(() -> {
-            List<InstalledAppHelper.AppEntry> loaded = InstalledAppHelper.loadAllApps(this, selected, custom);
-            uiHandler.post(() -> {
-                allLoadedApps = loaded;
-                applyAppFilter();
+        final Context appCtx = getApplicationContext();
+        final Set<String> selected = prefs.getSelectedApps();
+        final Set<String> custom = prefs.getCustomApps();
+        if (appLoader.isShutdown()) {
+            return;
+        }
+        try {
+            appLoader.execute(() -> {
+                List<InstalledAppHelper.AppEntry> loaded;
+                try {
+                    loaded = InstalledAppHelper.loadAllApps(appCtx, selected, custom);
+                } catch (Throwable t) {
+                    CrashLogger.recordNonFatal(appCtx, "loadAllApps", t);
+                    loaded = new ArrayList<>();
+                }
+                final List<InstalledAppHelper.AppEntry> result = loaded;
+                uiHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    allLoadedApps = result;
+                    applyAppFilter();
+                });
             });
-        });
+        } catch (Throwable ignored) {
+        }
     }
 
     private void applyAppFilter() {
@@ -909,6 +980,101 @@ public class MainActivity extends AppCompatActivity {
             prefs.clearLogs();
             refreshLogsUi();
         });
+
+        findViewById(R.id.btn_check_update).setOnClickListener(v -> {
+            Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
+            SleepGuardUpdateChecker.checkInBackground(this, true, res -> {
+                refreshUpdateUi();
+                if (!res.fetched && res.info == null) {
+                    Toast.makeText(this, "检查失败，可切换下载线路或稍后重试", Toast.LENGTH_SHORT).show();
+                } else if (res.hasUpdate && res.info != null) {
+                    SleepGuardUpdateChecker.showUpdateDialog(this, res.info, this::refreshUpdateUi);
+                } else {
+                    Toast.makeText(this, "当前已是最新版本 v" + BuildConfig.VERSION_NAME, Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+        findViewById(R.id.btn_update_route).setOnClickListener(v ->
+                SleepGuardUpdateChecker.showRouteSelectorDialog(this, this::refreshUpdateUi));
+        findViewById(R.id.btn_update_history).setOnClickListener(v ->
+                SleepGuardUpdateChecker.showHistoryDialog(this));
+
+        findViewById(R.id.tv_copy_crash).setOnClickListener(v -> copyCrashLog());
+        findViewById(R.id.tv_clear_crash).setOnClickListener(v -> {
+            CrashLogger.clear(this);
+            refreshCrashLogUi();
+            Toast.makeText(this, "已清空异常日志", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void refreshUpdateUi() {
+        boolean hasUp = SleepGuardUpdateChecker.hasUpdate(this);
+        SleepGuardUpdateChecker.UpdateInfo cached = SleepGuardUpdateChecker.cachedUpdateInfo(this);
+        tvUpdateRoute.setText("下载线路：" + SleepGuardUpdateChecker.describeSelectedMirror(this));
+        if (hasUp && cached != null) {
+            tvUpdateBadge.setText("发现 " + cached.tagName);
+            tvUpdateBadge.setBackgroundResource(R.drawable.bg_status_warn);
+            tvUpdateBadge.setTextColor(ContextCompat.getColor(this, R.color.sg_warning));
+            tvUpdateStatus.setText("当前 v" + BuildConfig.VERSION_NAME + " · 最新 " + cached.tagName + "（点击「检查更新」即可校验下载安装）");
+        } else {
+            tvUpdateBadge.setText("v" + BuildConfig.VERSION_NAME);
+            tvUpdateBadge.setBackgroundResource(R.drawable.bg_pill_soft);
+            tvUpdateBadge.setTextColor(ContextCompat.getColor(this, R.color.sg_primary));
+            tvUpdateStatus.setText("当前版本：v" + BuildConfig.VERSION_NAME + "（build " + BuildConfig.VERSION_CODE + "）· 联网仅用于校验更新");
+        }
+        try {
+            if (hasUp) {
+                BadgeDrawable badge = bottomNav.getOrCreateBadge(R.id.nav_settings);
+                badge.setVisible(true);
+                badge.clearNumber();
+            } else {
+                bottomNav.removeBadge(R.id.nav_settings);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showCrashDialogIfNeeded() {
+        if (!CrashLogger.hasUnreadCrash(this)) {
+            return;
+        }
+        String crash = CrashLogger.getLatestCrash(this);
+        CrashLogger.markRead(this);
+        if (crash.isEmpty()) {
+            return;
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("检测到上次异常退出")
+                .setMessage("已本地记录报错详情，可复制发给开发者定位修复：\n\n"
+                        + (crash.length() > 700 ? crash.substring(0, 700) + "\n…" : crash))
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("清空", (d, w) -> {
+                    CrashLogger.clear(this);
+                    refreshCrashLogUi();
+                })
+                .setPositiveButton("一键复制", (d, w) -> copyCrashLog())
+                .show();
+    }
+
+    private void refreshCrashLogUi() {
+        if (tvCrashLog == null) {
+            return;
+        }
+        String crash = CrashLogger.getLatestCrash(this);
+        tvCrashLog.setText(crash.isEmpty() ? "暂无异常记录。" : crash);
+    }
+
+    private void copyCrashLog() {
+        String crash = CrashLogger.getLatestCrash(this);
+        if (crash.isEmpty()) {
+            Toast.makeText(this, "暂无异常记录可复制", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("SleepGuard Crash Log", crash));
+            Toast.makeText(this, "已复制异常日志到剪贴板", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void refreshPermissionsUi() {

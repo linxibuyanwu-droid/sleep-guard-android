@@ -36,96 +36,126 @@ public final class PermissionHelper {
     }
 
     public static boolean isAccessibilityEnabled(Context context) {
-        if (SleepGuardAccessibilityService.getInstance() != null) {
-            return true;
-        }
-        String expected = new ComponentName(context, SleepGuardAccessibilityService.class).flattenToString();
-        String expectedShort = context.getPackageName() + "/" + SleepGuardAccessibilityService.class.getName();
-        String enabled = Settings.Secure.getString(
-                context.getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        );
-        if (!TextUtils.isEmpty(enabled)) {
-            TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
-            splitter.setString(enabled);
-            while (splitter.hasNext()) {
-                String service = splitter.next();
-                if (service.equalsIgnoreCase(expected) || service.equalsIgnoreCase(expectedShort)) {
-                    return true;
+        try {
+            if (SleepGuardAccessibilityService.getInstance() != null) {
+                return true;
+            }
+            String expected = new ComponentName(context, SleepGuardAccessibilityService.class).flattenToString();
+            String expectedShort = context.getPackageName() + "/" + SleepGuardAccessibilityService.class.getName();
+            String enabled = Settings.Secure.getString(
+                    context.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            );
+            if (!TextUtils.isEmpty(enabled)) {
+                TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
+                splitter.setString(enabled);
+                while (splitter.hasNext()) {
+                    String service = splitter.next();
+                    if (service.equalsIgnoreCase(expected) || service.equalsIgnoreCase(expectedShort)) {
+                        return true;
+                    }
                 }
             }
-        }
-        AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
-        if (am != null) {
-            List<AccessibilityServiceInfo> list =
-                    am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
-            for (AccessibilityServiceInfo info : list) {
-                if (info.getResolveInfo() != null
-                        && info.getResolveInfo().serviceInfo != null
-                        && context.getPackageName().equals(info.getResolveInfo().serviceInfo.packageName)) {
-                    return true;
+            AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
+            if (am != null) {
+                List<AccessibilityServiceInfo> list =
+                        am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+                if (list != null) {
+                    for (AccessibilityServiceInfo info : list) {
+                        if (info != null
+                                && info.getResolveInfo() != null
+                                && info.getResolveInfo().serviceInfo != null
+                                && context.getPackageName().equals(info.getResolveInfo().serviceInfo.packageName)) {
+                            return true;
+                        }
+                    }
                 }
             }
+        } catch (Throwable ignored) {
         }
         return false;
     }
 
     public static boolean isDeviceAdminActive(Context context) {
-        DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
-        if (dpm == null) {
+        try {
+            DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+            if (dpm == null) {
+                return false;
+            }
+            ComponentName cn = new ComponentName(context, SleepGuardDeviceAdminReceiver.class);
+            return dpm.isAdminActive(cn);
+        } catch (Throwable ignored) {
             return false;
         }
-        ComponentName cn = new ComponentName(context, SleepGuardDeviceAdminReceiver.class);
-        return dpm.isAdminActive(cn);
     }
 
     public static boolean areNotificationsEnabled(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            boolean granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                    == PackageManager.PERMISSION_GRANTED;
-            return granted && NotificationManagerCompat.from(context).areNotificationsEnabled();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                boolean granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+                return granted && NotificationManagerCompat.from(context).areNotificationsEnabled();
+            }
+            return NotificationManagerCompat.from(context).areNotificationsEnabled();
+        } catch (Throwable ignored) {
+            return false;
         }
-        return NotificationManagerCompat.from(context).areNotificationsEnabled();
     }
 
     public static boolean canScheduleExactAlarms(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            AlarmManager am = context.getSystemService(AlarmManager.class);
-            return am != null && am.canScheduleExactAlarms();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = context.getSystemService(AlarmManager.class);
+                return am != null && am.canScheduleExactAlarms();
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
-        return true;
     }
 
     public static boolean isIgnoringBatteryOptimizations(Context context) {
-        PowerManager pm = context.getSystemService(PowerManager.class);
-        return pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+        try {
+            PowerManager pm = context.getSystemService(PowerManager.class);
+            return pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static boolean canDrawOverlays(Context context) {
-        return Settings.canDrawOverlays(context);
+        try {
+            return Settings.canDrawOverlays(context);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static boolean hasUsageStatsAccess(Context context) {
-        AppOpsManager appOps = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
-        if (appOps == null) {
+        try {
+            AppOpsManager appOps = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps == null) {
+                return false;
+            }
+            int mode;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                mode = appOps.unsafeCheckOpNoThrow(
+                        AppOpsManager.OPSTR_GET_USAGE_STATS,
+                        Process.myUid(),
+                        context.getPackageName()
+                );
+            } else {
+                //noinspection deprecation
+                mode = appOps.checkOpNoThrow(
+                        AppOpsManager.OPSTR_GET_USAGE_STATS,
+                        Process.myUid(),
+                        context.getPackageName()
+                );
+            }
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Throwable ignored) {
             return false;
         }
-        int mode;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            mode = appOps.unsafeCheckOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    context.getPackageName()
-            );
-        } else {
-            //noinspection deprecation
-            mode = appOps.checkOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    context.getPackageName()
-            );
-        }
-        return mode == AppOpsManager.MODE_ALLOWED;
     }
 
     public static void openAccessibilitySettings(Context context) {

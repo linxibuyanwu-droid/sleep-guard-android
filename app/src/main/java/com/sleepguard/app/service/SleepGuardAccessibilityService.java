@@ -53,27 +53,45 @@ public class SleepGuardAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (!ForceStopCoordinator.get().isActive()) {
-            return;
+        try {
+            if (!ForceStopCoordinator.get().isActive()) {
+                return;
+            }
+            inspectActiveWindows();
+        } catch (Throwable ignored) {
         }
-        inspectActiveWindows();
     }
 
     public void scheduleInspectBurst() {
-        mainHandler.removeCallbacks(inspectRunnable);
-        long[] delays = {250L, 650L, 1200L, 1900L, 2700L, 3500L};
-        for (long d : delays) {
-            mainHandler.postDelayed(inspectRunnable, d);
+        try {
+            mainHandler.removeCallbacks(inspectRunnable);
+            long[] delays = {250L, 650L, 1200L, 1900L, 2700L, 3500L};
+            for (long d : delays) {
+                mainHandler.postDelayed(() -> {
+                    try {
+                        inspectActiveWindows();
+                    } catch (Throwable ignored) {
+                    }
+                }, d);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
     public boolean performHome() {
-        return performGlobalAction(GLOBAL_ACTION_HOME);
+        try {
+            return performGlobalAction(GLOBAL_ACTION_HOME);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public boolean performLockScreen() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+            }
+        } catch (Throwable ignored) {
         }
         return false;
     }
@@ -229,26 +247,41 @@ public class SleepGuardAccessibilityService extends AccessibilityService {
 
     private List<AccessibilityNodeInfo> collectCandidateRoots() {
         List<AccessibilityNodeInfo> roots = new ArrayList<>();
-        AccessibilityNodeInfo active = getRootInActiveWindow();
-        if (active != null) {
-            roots.add(active);
+        try {
+            AccessibilityNodeInfo active = getRootInActiveWindow();
+            if (active != null) {
+                roots.add(active);
+            }
+        } catch (Throwable ignored) {
         }
-        List<AccessibilityWindowInfo> windows = getWindows();
-        if (windows != null) {
-            for (AccessibilityWindowInfo win : windows) {
-                AccessibilityNodeInfo r = win.getRoot();
-                if (r != null && !containsSameRoot(roots, r)) {
-                    roots.add(r);
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo win : windows) {
+                    if (win == null) {
+                        continue;
+                    }
+                    try {
+                        AccessibilityNodeInfo r = win.getRoot();
+                        if (r != null && !containsSameRoot(roots, r)) {
+                            roots.add(r);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
+        } catch (Throwable ignored) {
         }
         return roots;
     }
 
     private boolean containsSameRoot(List<AccessibilityNodeInfo> list, AccessibilityNodeInfo candidate) {
         for (AccessibilityNodeInfo item : list) {
-            if (item.equals(candidate)) {
-                return true;
+            try {
+                if (item.equals(candidate)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
             }
         }
         return false;
@@ -259,49 +292,64 @@ public class SleepGuardAccessibilityService extends AccessibilityService {
             return;
         }
         out.add(node);
-        int childCount = node.getChildCount();
-        for (int i = 0; i < childCount && out.size() < limit; i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) {
-                flattenNodes(child, out, limit);
+        try {
+            int childCount = node.getChildCount();
+            for (int i = 0; i < childCount && out.size() < limit; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) {
+                    flattenNodes(child, out, limit);
+                }
             }
+        } catch (Throwable ignored) {
         }
     }
 
     private String extractText(AccessibilityNodeInfo node) {
-        CharSequence t = node.getText();
-        if (t != null && t.length() > 0) {
-            return t.toString();
+        try {
+            CharSequence t = node.getText();
+            if (t != null && t.length() > 0) {
+                return t.toString();
+            }
+            CharSequence d = node.getContentDescription();
+            return d != null ? d.toString() : "";
+        } catch (Throwable ignored) {
+            return "";
         }
-        CharSequence d = node.getContentDescription();
-        return d != null ? d.toString() : "";
     }
 
     private boolean isEffectivelyEnabled(AccessibilityNodeInfo node) {
-        AccessibilityNodeInfo current = node;
-        for (int depth = 0; depth < 3 && current != null; depth++) {
-            if (!current.isEnabled()) {
-                return false;
+        try {
+            AccessibilityNodeInfo current = node;
+            for (int depth = 0; depth < 3 && current != null; depth++) {
+                if (!current.isEnabled()) {
+                    return false;
+                }
+                if (current.isClickable()) {
+                    return true;
+                }
+                current = current.getParent();
             }
-            if (current.isClickable()) {
-                return true;
-            }
-            current = current.getParent();
+            return node.isEnabled();
+        } catch (Throwable ignored) {
+            return false;
         }
-        return node.isEnabled();
     }
 
     private boolean clickNodeOrParent(AccessibilityNodeInfo node) {
-        AccessibilityNodeInfo current = node;
-        for (int depth = 0; depth < 4 && current != null; depth++) {
-            if (current.isClickable() && current.isEnabled()) {
-                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    return true;
+        try {
+            AccessibilityNodeInfo current = node;
+            for (int depth = 0; depth < 4 && current != null; depth++) {
+                if (current.isClickable() && current.isEnabled()) {
+                    if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return true;
+                    }
                 }
+                current = current.getParent();
             }
-            current = current.getParent();
+            return node.isEnabled() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        } catch (Throwable ignored) {
+            return false;
         }
-        return node.isEnabled() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
 
     private static final class NodeMatch {

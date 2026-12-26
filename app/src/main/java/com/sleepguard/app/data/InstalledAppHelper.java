@@ -103,7 +103,7 @@ public final class InstalledAppHelper {
             Drawable icon = null;
             try {
                 icon = ri.loadIcon(pm);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             map.put(pkg, new AppEntry(
                     pkg,
@@ -132,7 +132,7 @@ public final class InstalledAppHelper {
                     if (resolvedLabel != null && resolvedLabel.length() > 0) {
                         label = resolvedLabel.toString();
                     }
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                 }
             }
             map.put(preset.packageName, new AppEntry(
@@ -162,7 +162,7 @@ public final class InstalledAppHelper {
                     if (resolvedLabel != null && resolvedLabel.length() > 0) {
                         label = resolvedLabel.toString();
                     }
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                 }
             }
             map.put(pkg, new AppEntry(pkg, label, "自定义", installed, false, true, icon));

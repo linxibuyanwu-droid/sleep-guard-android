@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root_main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/sg_bg"
@@ -92,7 +93,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/sg_surface"
-        app:itemActiveIndicatorStyle="@null"
         app:itemIconTint="@color/sg_nav_tint"
         app:itemTextColor="@color/sg_nav_tint"
         app:labelVisibilityMode="labeled"

@@ -35,6 +35,10 @@ public final class AlarmScheduler {
     }
 
     public static long scheduleCountdown(Context context, long durationMillis, boolean isTrial) {
+        return scheduleCountdown(context, durationMillis, isTrial, true);
+    }
+
+    public static long scheduleCountdown(Context context, long durationMillis, boolean isTrial, boolean startMonitorService) {
         long now = System.currentTimeMillis();
         long safeDuration = Math.max(1000L, durationMillis);
         long triggerAt = now + safeDuration;
@@ -53,13 +57,14 @@ public final class AlarmScheduler {
         );
         scheduleExactOrFallback(context, triggerAt, pi);
 
-        if (!isTrial && (prefs.isOverlayPillEnabled() || prefs.isPopupReminderEnabled() || PermissionHelper.areNotificationsEnabled(context))) {
+        if (startMonitorService && !isTrial && (prefs.isOverlayPillEnabled() || prefs.isPopupReminderEnabled() || PermissionHelper.areNotificationsEnabled(context))) {
             try {
                 ContextCompat.startForegroundService(
                         context,
                         new Intent(context, CountdownOverlayService.class).setAction(CountdownOverlayService.ACTION_START)
                 );
-            } catch (Exception ignored) {
+            } catch (Throwable t) {
+                CrashLogger.recordNonFatal(context, "startCountdownOverlayService", t);
             }
         }
         return triggerAt;
@@ -68,32 +73,39 @@ public final class AlarmScheduler {
     public static void cancelCountdown(Context context) {
         SleepGuardPrefs prefs = new SleepGuardPrefs(context);
         prefs.clearCountdown();
-        Intent intent = new Intent(context, AlarmReceiver.class)
-                .setAction(AlarmReceiver.ACTION_TRIGGER_COUNTDOWN);
-        PendingIntent pi = PendingIntent.getBroadcast(
-                context,
-                REQUEST_COUNTDOWN,
-                intent,
-                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
-        );
-        AlarmManager am = context.getSystemService(AlarmManager.class);
-        if (am != null && pi != null) {
-            am.cancel(pi);
-            pi.cancel();
+        try {
+            Intent intent = new Intent(context, AlarmReceiver.class)
+                    .setAction(AlarmReceiver.ACTION_TRIGGER_COUNTDOWN);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    context,
+                    REQUEST_COUNTDOWN,
+                    intent,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+            );
+            AlarmManager am = context.getSystemService(AlarmManager.class);
+            if (am != null && pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
+        } catch (Throwable ignored) {
         }
         try {
             context.startService(new Intent(context, CountdownOverlayService.class).setAction(CountdownOverlayService.ACTION_STOP));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
     public static long extendCountdown(Context context, long extraMillis) {
+        return extendCountdown(context, extraMillis, true);
+    }
+
+    public static long extendCountdown(Context context, long extraMillis, boolean startMonitorService) {
         SleepGuardPrefs prefs = new SleepGuardPrefs(context);
         long now = System.currentTimeMillis();
         long currentEnd = prefs.getCountdownEndMillis();
         long base = currentEnd > now ? currentEnd : now;
         long newDuration = (base - now) + extraMillis;
-        return scheduleCountdown(context, newDuration, false);
+        return scheduleCountdown(context, newDuration, false, startMonitorService);
     }
 
     public static long scheduleRule(Context context, ScheduleRule rule) {
@@ -248,22 +260,31 @@ public final class AlarmScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        boolean canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
+        boolean canExact = false;
+        try {
+            canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
+        } catch (Throwable ignored) {
+        }
         try {
             if (canExact) {
                 AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMillis, showPi);
                 am.setAlarmClock(info, operation);
                 return;
             }
-        } catch (SecurityException ignored) {
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(context, "setAlarmClock", t);
         }
         try {
             if (canExact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
                 return;
             }
-        } catch (SecurityException ignored) {
+        } catch (Throwable ignored) {
         }
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
+        try {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(context, "setAndAllowWhileIdle", t);
+        }
     }
 }

@@ -35,6 +35,7 @@ import com.sleepguard.app.overlay.FloatingOverlayManager;
 import com.sleepguard.app.receiver.SleepGuardDeviceAdminReceiver;
 import com.sleepguard.app.ui.MainActivity;
 import com.sleepguard.app.util.AlarmScheduler;
+import com.sleepguard.app.util.CrashLogger;
 import com.sleepguard.app.util.PermissionHelper;
 
 import java.util.ArrayList;
@@ -73,6 +74,7 @@ public class CloseTaskService extends Service {
     private final AtomicBoolean skipWait = new AtomicBoolean(false);
     private volatile Thread workerThread;
     private PowerManager.WakeLock wakeLock;
+    private volatile boolean foregroundStarted = false;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -82,19 +84,27 @@ public class CloseTaskService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            stopSelf();
+            safeStopAndSelf();
             return START_NOT_STICKY;
         }
         String action = intent.getAction();
         if (ACTION_CANCEL_TASK.equals(action)) {
             cancelled.set(true);
             ForceStopCoordinator.get().cancelSession();
+            Thread t = workerThread;
+            if (t != null) {
+                t.interrupt();
+            }
             cancelProgressAndStop("已取消本次自动关闭与锁屏");
             return START_NOT_STICKY;
         }
         if (ACTION_SNOOZE_5M.equals(action)) {
             cancelled.set(true);
             ForceStopCoordinator.get().cancelSession();
+            Thread t = workerThread;
+            if (t != null) {
+                t.interrupt();
+            }
             AlarmScheduler.scheduleCountdown(this, 5L * 60_000L, false);
             cancelProgressAndStop("已顺延 5 分钟后再次执行");
             return START_NOT_STICKY;
@@ -381,11 +391,13 @@ public class CloseTaskService extends Service {
 
             String summary = buildSummary(record);
             postResultNotification(summary, detail.toString());
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(this, "closeTaskRun", t);
+            postResultNotification("息屏管家执行异常", "已安全中止，可在「设置 → 异常诊断日志」查看原因");
         } finally {
             FloatingOverlayManager.get().dismissAll(this);
             releaseWakeLock();
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            safeStopAndSelf();
         }
     }
 
@@ -520,11 +532,28 @@ public class CloseTaskService extends Service {
     }
 
     private void startForegroundCompat(Notification notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_PROGRESS_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_PROGRESS_ID, notification);
+            }
+            foregroundStarted = true;
+        } catch (Throwable t) {
+            foregroundStarted = false;
+            CrashLogger.recordNonFatal(this, "closeTaskStartForeground", t);
         }
+    }
+
+    private void safeStopAndSelf() {
+        try {
+            if (foregroundStarted) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                foregroundStarted = false;
+            }
+        } catch (Throwable ignored) {
+        }
+        stopSelf();
     }
 
     private void updateProgressNotification(String text, boolean showSkip, boolean showSnooze) {
@@ -604,8 +633,7 @@ public class CloseTaskService extends Service {
 
     private void cancelProgressAndStop(String message) {
         postResultNotification("息屏管家", message);
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
+        safeStopAndSelf();
     }
 
     private void acquireWakeLock() {

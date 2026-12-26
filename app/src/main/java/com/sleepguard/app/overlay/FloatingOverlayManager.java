@@ -208,10 +208,10 @@ public final class FloatingOverlayManager {
         tv.setText("00:00");
         container.addView(tv);
 
-        int defaultX = dm.widthPixels - dp(ctx, 96);
-        int defaultY = Math.max(dp(ctx, 80), dm.heightPixels / 5);
-        int savedX = prefs.getOverlayX(defaultX);
-        int savedY = prefs.getOverlayY(defaultY);
+            int defaultX = dm.widthPixels - dp(ctx, 96);
+            int defaultY = Math.max(dp(ctx, 80), dm.heightPixels / 5);
+            int savedX = prefs.getOverlayX(defaultX);
+            int savedY = prefs.getOverlayY(defaultY);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -253,24 +253,31 @@ public final class FloatingOverlayManager {
                             dragged = true;
                         }
                         if (dragged) {
-                            pillParams.x = Math.max(0, Math.min(startX + (int) dx, dm.widthPixels - v.getWidth()));
-                            pillParams.y = Math.max(dp(ctx, 28), Math.min(startY + (int) dy, dm.heightPixels - v.getHeight() - dp(ctx, 28)));
+                            int vw = Math.max(v.getWidth(), dp(ctx, 64));
+                            int vh = Math.max(v.getHeight(), dp(ctx, 32));
+                            pillParams.x = Math.max(0, Math.min(startX + (int) dx, Math.max(0, dm.widthPixels - vw)));
+                            pillParams.y = Math.max(dp(ctx, 28), Math.min(startY + (int) dy, Math.max(dp(ctx, 28), dm.heightPixels - vh - dp(ctx, 28))));
                             try {
-                                wm.updateViewLayout(v, pillParams);
-                            } catch (Exception ignored) {
+                                if (v.isAttachedToWindow()) {
+                                    wm.updateViewLayout(v, pillParams);
+                                }
+                            } catch (Throwable ignored) {
                             }
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (dragged) {
                             int snapMargin = dp(ctx, 8);
-                            int center = pillParams.x + v.getWidth() / 2;
+                            int vw = Math.max(v.getWidth(), dp(ctx, 64));
+                            int center = pillParams.x + vw / 2;
                             pillParams.x = center < dm.widthPixels / 2
                                     ? snapMargin
-                                    : Math.max(snapMargin, dm.widthPixels - v.getWidth() - snapMargin);
+                                    : Math.max(snapMargin, dm.widthPixels - vw - snapMargin);
                             try {
-                                wm.updateViewLayout(v, pillParams);
-                            } catch (Exception ignored) {
+                                if (v.isAttachedToWindow()) {
+                                    wm.updateViewLayout(v, pillParams);
+                                }
+                            } catch (Throwable ignored) {
                             }
                             prefs.saveOverlayPosition(pillParams.x, pillParams.y);
                         } else if (clickableToExpand) {
@@ -289,7 +296,7 @@ public final class FloatingOverlayManager {
             pillTimeText = tv;
             pillDot = dot;
             pillParams = lp;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             pillView = null;
             pillTimeText = null;
             pillDot = null;
@@ -437,7 +444,7 @@ public final class FloatingOverlayManager {
             popupTimeText = bigTime;
             popupSubtitleText = subtitle;
             popupParams = lp;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             popupView = null;
             popupTitleText = null;
             popupTimeText = null;
@@ -470,7 +477,7 @@ public final class FloatingOverlayManager {
         if (wm != null && pillView.isAttachedToWindow()) {
             try {
                 wm.removeViewImmediate(pillView);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
         }
         pillView = null;
@@ -487,7 +494,7 @@ public final class FloatingOverlayManager {
         if (wm != null && popupView.isAttachedToWindow()) {
             try {
                 wm.removeViewImmediate(popupView);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
         }
         popupView = null;

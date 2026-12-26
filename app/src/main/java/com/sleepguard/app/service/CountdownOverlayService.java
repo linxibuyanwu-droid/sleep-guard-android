@@ -23,6 +23,7 @@ import com.sleepguard.app.data.SleepGuardPrefs;
 import com.sleepguard.app.overlay.FloatingOverlayManager;
 import com.sleepguard.app.ui.MainActivity;
 import com.sleepguard.app.util.AlarmScheduler;
+import com.sleepguard.app.util.CrashLogger;
 import com.sleepguard.app.util.PermissionHelper;
 
 import java.util.ArrayList;
@@ -57,6 +58,8 @@ public class CountdownOverlayService extends Service {
     private final Set<Integer> firedMilestones = new HashSet<>();
     private long trackedEndMillis = 0L;
     private boolean previewMode = false;
+    private boolean foregroundStarted = false;
+    private boolean pillClickBound = false;
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -83,7 +86,7 @@ public class CountdownOverlayService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            stopSelf();
+            safeStopAndSelf();
             return START_NOT_STICKY;
         }
         String action = intent.getAction();
@@ -92,8 +95,7 @@ public class CountdownOverlayService extends Service {
         if (ACTION_STOP.equals(action)) {
             handler.removeCallbacksAndMessages(null);
             FloatingOverlayManager.get().dismissAll(this);
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            safeStopAndSelf();
             return START_NOT_STICKY;
         }
 
@@ -101,14 +103,13 @@ public class CountdownOverlayService extends Service {
             AlarmScheduler.cancelCountdown(this);
             handler.removeCallbacksAndMessages(null);
             FloatingOverlayManager.get().dismissAll(this);
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            safeStopAndSelf();
             return START_NOT_STICKY;
         }
 
         if (ACTION_EXTEND_5M.equals(action)) {
             previewMode = false;
-            AlarmScheduler.extendCountdown(this, 5L * 60_000L);
+            AlarmScheduler.extendCountdown(this, 5L * 60_000L, false);
             firedMilestones.clear();
             FloatingOverlayManager.get().hidePopup(this);
             startCountdownMonitor();
@@ -120,8 +121,7 @@ public class CountdownOverlayService extends Service {
             AlarmScheduler.cancelCountdown(this);
             handler.removeCallbacksAndMessages(null);
             FloatingOverlayManager.get().dismissAll(this);
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            safeStopAndSelf();
             triggerImmediateClose();
             return START_NOT_STICKY;
         }
@@ -181,8 +181,7 @@ public class CountdownOverlayService extends Service {
                         if (left <= 1000L || !FloatingOverlayManager.get().isPopupShowing() || ticks >= 18) {
                             FloatingOverlayManager.get().hidePopup(CountdownOverlayService.this);
                             if (new SleepGuardPrefs(CountdownOverlayService.this).getCountdownEndMillis() <= System.currentTimeMillis()) {
-                                stopForeground(STOP_FOREGROUND_REMOVE);
-                                stopSelf();
+                                safeStopAndSelf();
                             }
                             return;
                         }
@@ -198,8 +197,7 @@ public class CountdownOverlayService extends Service {
                 postMilestoneNotification(title, subtitle);
                 handler.postDelayed(() -> {
                     if (new SleepGuardPrefs(this).getCountdownEndMillis() <= System.currentTimeMillis()) {
-                        stopForeground(STOP_FOREGROUND_REMOVE);
-                        stopSelf();
+                        safeStopAndSelf();
                     }
                 }, 1500L);
             }
@@ -223,96 +221,106 @@ public class CountdownOverlayService extends Service {
         SleepGuardPrefs prefs = new SleepGuardPrefs(this);
         long endMillis = prefs.getCountdownEndMillis();
         long now = System.currentTimeMillis();
+        // Always satisfy startForegroundService contract before returning/stopping.
+        startForegroundCompat(buildMonitorNotification(Math.max(endMillis, now + 1000L), "倒计时运行中"));
         if (endMillis <= now) {
             FloatingOverlayManager.get().dismissAll(this);
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            safeStopAndSelf();
             return;
         }
         if (trackedEndMillis != endMillis) {
             trackedEndMillis = endMillis;
             firedMilestones.clear();
         }
-        startForegroundCompat(buildMonitorNotification(endMillis, "倒计时运行中"));
+        pillClickBound = false;
         handler.removeCallbacks(tickRunnable);
         onTick();
         handler.postDelayed(tickRunnable, 1000L);
     }
 
     private void onTick() {
-        SleepGuardPrefs prefs = new SleepGuardPrefs(this);
-        long endMillis = prefs.getCountdownEndMillis();
-        long totalMillis = prefs.getCountdownTotalMillis();
-        long now = System.currentTimeMillis();
-        long remainingMillis = endMillis - now;
+        try {
+            SleepGuardPrefs prefs = new SleepGuardPrefs(this);
+            long endMillis = prefs.getCountdownEndMillis();
+            long totalMillis = prefs.getCountdownTotalMillis();
+            long now = System.currentTimeMillis();
+            long remainingMillis = endMillis - now;
 
-        if (endMillis <= 0L || remainingMillis <= 0L) {
-            handler.removeCallbacks(tickRunnable);
-            FloatingOverlayManager.get().dismissAll(this);
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-            return;
-        }
-
-        if (trackedEndMillis != endMillis) {
-            trackedEndMillis = endMillis;
-            firedMilestones.clear();
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null) {
-                nm.notify(NOTIF_MONITOR_ID, buildMonitorNotification(endMillis, "倒计时运行中"));
+            if (endMillis <= 0L || remainingMillis <= 0L) {
+                handler.removeCallbacks(tickRunnable);
+                FloatingOverlayManager.get().dismissAll(this);
+                safeStopAndSelf();
+                return;
             }
-        }
 
-        boolean canOverlay = PermissionHelper.canDrawOverlays(this);
-        if (prefs.isOverlayPillEnabled() && canOverlay) {
-            FloatingOverlayManager.get().showOrUpdatePill(this, remainingMillis, true);
-            FloatingOverlayManager.get().setPillClickListener(() -> {
-                if (FloatingOverlayManager.get().isPopupShowing()) {
-                    FloatingOverlayManager.get().hidePopup(this);
-                } else {
-                    FloatingOverlayManager.get().showOrUpdatePopup(
-                            this,
-                            "剩余时间提醒",
-                            Math.max(0L, prefs.getCountdownEndMillis() - System.currentTimeMillis()),
-                            "将关闭：" + buildTargetSummary(prefs),
-                            remainingMillis <= 60_000L,
-                            true,
-                            true
-                    );
-                }
-            });
-        } else {
-            FloatingOverlayManager.get().hidePill(this);
-        }
-
-        if (FloatingOverlayManager.get().isPopupShowing()) {
-            FloatingOverlayManager.get().updatePopupCountdownOnly(
-                    this, remainingMillis, remainingMillis <= 60_000L
-            );
-        }
-
-        // Check customizable reminder milestones
-        if (prefs.isPopupReminderEnabled()) {
-            List<Integer> milestones = prefs.getReminderMilestones();
-            Integer due = ReminderConfig.findDueMilestone(milestones, remainingMillis, totalMillis, firedMilestones);
-            if (due != null) {
-                firedMilestones.add(due);
-                String title = "还剩 " + ReminderConfig.formatMilestoneLabel(due) + " 关闭并锁屏";
-                String subtitle = "将关闭：" + buildTargetSummary(prefs);
-                if (canOverlay) {
-                    FloatingOverlayManager.get().showOrUpdatePopup(
-                            this,
-                            title,
-                            remainingMillis,
-                            subtitle,
-                            due <= 60,
-                            true,
-                            true
-                    );
-                } else {
-                    postMilestoneNotification(title, subtitle);
+            if (trackedEndMillis != endMillis) {
+                trackedEndMillis = endMillis;
+                firedMilestones.clear();
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) {
+                    nm.notify(NOTIF_MONITOR_ID, buildMonitorNotification(endMillis, "倒计时运行中"));
                 }
             }
+
+            boolean canOverlay = PermissionHelper.canDrawOverlays(this);
+            if (prefs.isOverlayPillEnabled() && canOverlay) {
+                FloatingOverlayManager.get().showOrUpdatePill(this, remainingMillis, true);
+                if (!pillClickBound) {
+                    pillClickBound = true;
+                    FloatingOverlayManager.get().setPillClickListener(() -> {
+                        SleepGuardPrefs p = new SleepGuardPrefs(this);
+                        long left = Math.max(0L, p.getCountdownEndMillis() - System.currentTimeMillis());
+                        if (FloatingOverlayManager.get().isPopupShowing()) {
+                            FloatingOverlayManager.get().hidePopup(this);
+                        } else {
+                            FloatingOverlayManager.get().showOrUpdatePopup(
+                                    this,
+                                    "剩余时间提醒",
+                                    left,
+                                    "将关闭：" + buildTargetSummary(p),
+                                    left <= 60_000L,
+                                    true,
+                                    true
+                            );
+                        }
+                    });
+                }
+            } else {
+                pillClickBound = false;
+                FloatingOverlayManager.get().hidePill(this);
+            }
+
+            if (FloatingOverlayManager.get().isPopupShowing()) {
+                FloatingOverlayManager.get().updatePopupCountdownOnly(
+                        this, remainingMillis, remainingMillis <= 60_000L
+                );
+            }
+
+            // Check customizable reminder milestones
+            if (prefs.isPopupReminderEnabled()) {
+                List<Integer> milestones = prefs.getReminderMilestones();
+                Integer due = ReminderConfig.findDueMilestone(milestones, remainingMillis, totalMillis, firedMilestones);
+                if (due != null) {
+                    firedMilestones.add(due);
+                    String title = "还剩 " + ReminderConfig.formatMilestoneLabel(due) + " 关闭并锁屏";
+                    String subtitle = "将关闭：" + buildTargetSummary(prefs);
+                    if (canOverlay) {
+                        FloatingOverlayManager.get().showOrUpdatePopup(
+                                this,
+                                title,
+                                remainingMillis,
+                                subtitle,
+                                due <= 60,
+                                true,
+                                true
+                        );
+                    } else {
+                        postMilestoneNotification(title, subtitle);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(this, "overlayOnTick", t);
         }
     }
 
@@ -323,11 +331,10 @@ public class CountdownOverlayService extends Service {
                 if (previewMode) {
                     previewMode = false;
                     FloatingOverlayManager.get().dismissAll(CountdownOverlayService.this);
-                    stopForeground(STOP_FOREGROUND_REMOVE);
-                    stopSelf();
+                    safeStopAndSelf();
                     return;
                 }
-                AlarmScheduler.extendCountdown(CountdownOverlayService.this, 5L * 60_000L);
+                AlarmScheduler.extendCountdown(CountdownOverlayService.this, 5L * 60_000L, false);
                 firedMilestones.clear();
                 startCountdownMonitor();
             }
@@ -340,8 +347,7 @@ public class CountdownOverlayService extends Service {
                 AlarmScheduler.cancelCountdown(CountdownOverlayService.this);
                 handler.removeCallbacksAndMessages(null);
                 FloatingOverlayManager.get().dismissAll(CountdownOverlayService.this);
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
+                safeStopAndSelf();
                 triggerImmediateClose();
             }
 
@@ -350,15 +356,13 @@ public class CountdownOverlayService extends Service {
                 if (previewMode) {
                     previewMode = false;
                     FloatingOverlayManager.get().dismissAll(CountdownOverlayService.this);
-                    stopForeground(STOP_FOREGROUND_REMOVE);
-                    stopSelf();
+                    safeStopAndSelf();
                     return;
                 }
                 AlarmScheduler.cancelCountdown(CountdownOverlayService.this);
                 handler.removeCallbacksAndMessages(null);
                 FloatingOverlayManager.get().dismissAll(CountdownOverlayService.this);
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
+                safeStopAndSelf();
             }
 
             @Override
@@ -366,8 +370,7 @@ public class CountdownOverlayService extends Service {
                 if (previewMode) {
                     previewMode = false;
                     FloatingOverlayManager.get().dismissAll(CountdownOverlayService.this);
-                    stopForeground(STOP_FOREGROUND_REMOVE);
-                    stopSelf();
+                    safeStopAndSelf();
                 }
             }
         });
@@ -385,7 +388,11 @@ public class CountdownOverlayService extends Service {
                 .putExtra(CloseTaskService.EXTRA_LOCK_SCREEN, prefs.isLockScreen())
                 .putExtra(CloseTaskService.EXTRA_ONLY_RECENT, prefs.isOnlyRecentApps())
                 .putExtra(CloseTaskService.EXTRA_PRE_WARN_SECONDS, 0);
-        ContextCompat.startForegroundService(this, serviceIntent);
+        try {
+            ContextCompat.startForegroundService(this, serviceIntent);
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(this, "triggerImmediateClose", t);
+        }
     }
 
     private String buildTargetSummary(SleepGuardPrefs prefs) {
@@ -406,11 +413,28 @@ public class CountdownOverlayService extends Service {
     }
 
     private void startForegroundCompat(Notification notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_MONITOR_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_MONITOR_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_MONITOR_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_MONITOR_ID, notification);
+            }
+            foregroundStarted = true;
+        } catch (Throwable t) {
+            foregroundStarted = false;
+            CrashLogger.recordNonFatal(this, "overlayStartForeground", t);
         }
+    }
+
+    private void safeStopAndSelf() {
+        try {
+            if (foregroundStarted) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                foregroundStarted = false;
+            }
+        } catch (Throwable ignored) {
+        }
+        stopSelf();
     }
 
     private Notification buildMonitorNotification(long endMillis, String title) {

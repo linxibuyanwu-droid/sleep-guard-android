@@ -4,6 +4,8 @@ import android.app.Application;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 
+import com.sleepguard.app.util.CrashLogger;
+
 public class SleepGuardApp extends Application {
 
     public static final String CHANNEL_TIMER = "sleepguard_timer";
@@ -12,7 +14,12 @@ public class SleepGuardApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        createNotificationChannels();
+        CrashLogger.install(this);
+        try {
+            createNotificationChannels();
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(this, "createNotificationChannels", t);
+        }
     }
 
     private void createNotificationChannels() {

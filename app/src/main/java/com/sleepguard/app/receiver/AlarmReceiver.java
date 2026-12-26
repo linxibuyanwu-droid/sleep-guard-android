@@ -1,11 +1,15 @@
 package com.sleepguard.app.receiver;
 
+import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import com.sleepguard.app.R;
+import com.sleepguard.app.SleepGuardApp;
 import com.sleepguard.app.core.ReminderConfig;
 import com.sleepguard.app.core.ScheduleRule;
 import com.sleepguard.app.data.InstalledAppHelper;
@@ -13,6 +17,7 @@ import com.sleepguard.app.data.SleepGuardPrefs;
 import com.sleepguard.app.service.CloseTaskService;
 import com.sleepguard.app.service.CountdownOverlayService;
 import com.sleepguard.app.util.AlarmScheduler;
+import com.sleepguard.app.util.CrashLogger;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -50,14 +55,21 @@ public class AlarmReceiver extends BroadcastReceiver {
                             "计划「" + rule.name + "」还剩 " + ReminderConfig.formatMilestoneLabel(sec))
                     .putExtra(CountdownOverlayService.EXTRA_REMAINING_MS, sec * 1000L)
                     .putExtra(CountdownOverlayService.EXTRA_SUBTITLE, "将关闭：" + summary);
-            ContextCompat.startForegroundService(context, overlayIntent);
+            try {
+                ContextCompat.startForegroundService(context, overlayIntent);
+            } catch (Throwable t) {
+                CrashLogger.recordNonFatal(context, "alarmStartReminderOverlay", t);
+                postFallbackNotification(context,
+                        "计划「" + rule.name + "」还剩 " + ReminderConfig.formatMilestoneLabel(sec),
+                        "将关闭：" + summary);
+            }
             return;
         }
 
         // Stop overlay monitor cleanly before CloseTaskService takes over
         try {
             context.startService(new Intent(context, CountdownOverlayService.class).setAction(CountdownOverlayService.ACTION_STOP));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
 
         Intent serviceIntent = new Intent(context, CloseTaskService.class)
@@ -101,7 +113,29 @@ public class AlarmReceiver extends BroadcastReceiver {
             serviceIntent.putExtra(CloseTaskService.EXTRA_PRE_WARN_SECONDS, isTrial ? 0 : prefs.getPreWarnSeconds());
         }
 
-        ContextCompat.startForegroundService(context, serviceIntent);
+        try {
+            ContextCompat.startForegroundService(context, serviceIntent);
+        } catch (Throwable t) {
+            CrashLogger.recordNonFatal(context, "alarmStartCloseTask", t);
+            postFallbackNotification(context, "息屏管家", "后台启动服务受限，请在设置中允许「后台电源无限制」和「自启动」");
+        }
+    }
+
+    private static void postFallbackNotification(Context context, String title, String content) {
+        try {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm == null) {
+                return;
+            }
+            nm.notify(4201, new NotificationCompat.Builder(context, SleepGuardApp.CHANNEL_TIMER)
+                    .setSmallIcon(R.drawable.ic_notif_moon)
+                    .setContentTitle(title)
+                    .setContentText(content)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .build());
+        } catch (Throwable ignored) {
+        }
     }
 
     private static String summarizeTargets(Context context, Set<String> pkgs) {
