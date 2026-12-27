@@ -54,12 +54,49 @@ public final class InstalledAppHelper {
     }
 
     public static boolean isAppInstalled(Context context, String packageName) {
+        PackageManager pm = context.getPackageManager();
         try {
-            context.getPackageManager().getApplicationInfo(packageName, 0);
+            pm.getApplicationInfo(packageName, 0);
             return true;
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
+        } catch (PackageManager.NameNotFoundException ignored) {
         }
+        try {
+            pm.getApplicationInfo(packageName, PackageManager.MATCH_DISABLED_COMPONENTS);
+            return true;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        return false;
+    }
+
+    private static Drawable loadIconSafe(PackageManager pm, String pkg, ApplicationInfo info, ResolveInfo ri) {
+        if (ri != null) {
+            try {
+                Drawable d = ri.loadIcon(pm);
+                if (d != null) {
+                    return d;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (info != null) {
+            try {
+                Drawable d = pm.getApplicationIcon(info);
+                if (d != null) {
+                    return d;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (pkg != null) {
+            try {
+                Drawable d = pm.getApplicationIcon(pkg);
+                if (d != null) {
+                    return d;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     public static String resolveAppLabel(Context context, String packageName) {
@@ -100,11 +137,8 @@ public final class InstalledAppHelper {
             String label = (rawLabel != null && rawLabel.length() > 0)
                     ? rawLabel.toString()
                     : (preset != null ? preset.displayName : pkg);
-            Drawable icon = null;
-            try {
-                icon = ri.loadIcon(pm);
-            } catch (Throwable ignored) {
-            }
+            ApplicationInfo appInfo = ri.activityInfo.applicationInfo;
+            Drawable icon = loadIconSafe(pm, pkg, appInfo, ri);
             map.put(pkg, new AppEntry(
                     pkg,
                     label,
@@ -126,13 +160,14 @@ public final class InstalledAppHelper {
             String label = preset.displayName;
             if (installed) {
                 try {
-                    ApplicationInfo info = pm.getApplicationInfo(preset.packageName, 0);
-                    icon = pm.getApplicationIcon(info);
+                    ApplicationInfo info = pm.getApplicationInfo(preset.packageName, PackageManager.MATCH_DISABLED_COMPONENTS);
+                    icon = loadIconSafe(pm, preset.packageName, info, null);
                     CharSequence resolvedLabel = pm.getApplicationLabel(info);
                     if (resolvedLabel != null && resolvedLabel.length() > 0) {
                         label = resolvedLabel.toString();
                     }
                 } catch (Throwable ignored) {
+                    icon = loadIconSafe(pm, preset.packageName, null, null);
                 }
             }
             map.put(preset.packageName, new AppEntry(
@@ -156,13 +191,14 @@ public final class InstalledAppHelper {
             String label = PresetApps.fallbackLabel(pkg);
             if (installed) {
                 try {
-                    ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
-                    icon = pm.getApplicationIcon(info);
+                    ApplicationInfo info = pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS);
+                    icon = loadIconSafe(pm, pkg, info, null);
                     CharSequence resolvedLabel = pm.getApplicationLabel(info);
                     if (resolvedLabel != null && resolvedLabel.length() > 0) {
                         label = resolvedLabel.toString();
                     }
                 } catch (Throwable ignored) {
+                    icon = loadIconSafe(pm, pkg, null, null);
                 }
             }
             map.put(pkg, new AppEntry(pkg, label, "自定义", installed, false, true, icon));

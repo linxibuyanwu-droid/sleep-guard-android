@@ -37,6 +37,7 @@ import com.sleepguard.app.ui.MainActivity;
 import com.sleepguard.app.util.AlarmScheduler;
 import com.sleepguard.app.util.CrashLogger;
 import com.sleepguard.app.util.PermissionHelper;
+import com.sleepguard.app.util.RootHelper;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -253,6 +254,9 @@ public class CloseTaskService extends Service {
             KeyguardManager km = getSystemService(KeyguardManager.class);
             boolean screenLocked = km != null && km.isKeyguardLocked();
             SleepGuardAccessibilityService a11y = SleepGuardAccessibilityService.getInstance();
+            SleepGuardPrefs prefs = new SleepGuardPrefs(this);
+            boolean wantRoot = prefs.isRootMode();
+            boolean rootActive = wantRoot && RootHelper.isRootGranted(RootHelper.DEFAULT_CHECK_TIMEOUT_MS);
 
             int forceStoppedCount = 0;
             int alreadyStoppedCount = 0;
@@ -261,71 +265,103 @@ public class CloseTaskService extends Service {
             int timeoutCount = 0;
             StringBuilder detail = new StringBuilder();
 
-            // 3. Return home once before force-stopping if target app is on screen
-            if (spec.goHome && a11y != null && !screenLocked) {
-                a11y.performHome();
-                sleepQuietly(250L);
+            if (wantRoot && !rootActive) {
+                appendDetail(detail, prefs.isRootAutoFallback()
+                        ? "Root 授权不可用，已回退免 Root 方式"
+                        : "Root 授权不可用");
             }
 
-            // 4. Accessibility Force-Stop loop (only when screen is unlocked and service connected)
+            // 3. Return home once before force-stopping if target app is on screen
+            if (spec.goHome && !screenLocked) {
+                if (rootActive) {
+                    RootHelper.goHome();
+                    sleepQuietly(180L);
+                } else if (a11y != null) {
+                    a11y.performHome();
+                    sleepQuietly(250L);
+                }
+            }
+
+            // 4. Force-Stop loop: Root path (`am force-stop`) OR Accessibility path
             long loopStart = SystemClock.elapsedRealtime();
             ActivityManager am = getSystemService(ActivityManager.class);
 
             if (spec.forceStopApps && !installedTargets.isEmpty()) {
-                if (screenLocked) {
-                    appendDetail(detail, "设备已锁屏，跳过强行停止点击");
-                } else if (a11y == null) {
-                    appendDetail(detail, "无障碍未开启，仅尝试后台清理");
-                } else {
-                    ForceStopCoordinator coordinator = ForceStopCoordinator.get();
+                if (rootActive) {
                     for (String pkg : installedTargets) {
                         if (cancelled.get()) {
                             return;
-                        }
-                        if (SystemClock.elapsedRealtime() - loopStart > TOTAL_FORCE_STOP_CAP_MS) {
-                            appendDetail(detail, "已达总时长上限，结束剩余检查");
-                            break;
                         }
                         if (recentPackages != null && !recentPackages.contains(pkg)) {
                             skippedNotRecent++;
                             continue;
                         }
                         String label = InstalledAppHelper.resolveAppLabel(this, pkg);
-                        updateProgressNotification("正在停止：" + label, false, false);
-
-                        coordinator.beginApp(pkg, label);
-                        boolean launched = openAppDetails(pkg);
-                        if (!launched) {
-                            coordinator.finishCurrent(ForceStopCoordinator.Result.TIMEOUT);
+                        updateProgressNotification("Root 正在停止：" + label, false, false);
+                        if (RootHelper.forceStopPackage(pkg)) {
+                            forceStoppedCount++;
+                            appendDetail(detail, label + ": Root 已强行停止");
+                        } else {
                             timeoutCount++;
-                            appendDetail(detail, label + ": 无法打开设置页");
-                            continue;
+                            appendDetail(detail, label + ": Root 停止失败");
                         }
-                        a11y.scheduleInspectBurst();
-                        ForceStopCoordinator.Result res = coordinator.awaitCurrent(PER_APP_TIMEOUT_MS);
-                        switch (res) {
-                            case FORCE_STOPPED:
-                                forceStoppedCount++;
-                                appendDetail(detail, label + ": 已强行停止");
-                                break;
-                            case ALREADY_STOPPED:
-                                alreadyStoppedCount++;
-                                appendDetail(detail, label + ": 已停止");
-                                break;
-                            case CANCELLED:
+                    }
+                } else if (!wantRoot || prefs.isRootAutoFallback()) {
+                    if (screenLocked) {
+                        appendDetail(detail, "设备已锁屏，跳过无障碍强行停止点击");
+                    } else if (a11y == null) {
+                        appendDetail(detail, "无障碍未开启，仅尝试后台清理");
+                    } else {
+                        ForceStopCoordinator coordinator = ForceStopCoordinator.get();
+                        for (String pkg : installedTargets) {
+                            if (cancelled.get()) {
                                 return;
-                            default:
-                                timeoutCount++;
-                                appendDetail(detail, label + ": 超时跳过");
+                            }
+                            if (SystemClock.elapsedRealtime() - loopStart > TOTAL_FORCE_STOP_CAP_MS) {
+                                appendDetail(detail, "已达总时长上限，结束剩余检查");
                                 break;
+                            }
+                            if (recentPackages != null && !recentPackages.contains(pkg)) {
+                                skippedNotRecent++;
+                                continue;
+                            }
+                            String label = InstalledAppHelper.resolveAppLabel(this, pkg);
+                            updateProgressNotification("正在停止：" + label, false, false);
+
+                            coordinator.beginApp(pkg, label);
+                            boolean launched = openAppDetails(pkg);
+                            if (!launched) {
+                                coordinator.finishCurrent(ForceStopCoordinator.Result.TIMEOUT);
+                                timeoutCount++;
+                                appendDetail(detail, label + ": 无法打开设置页");
+                                continue;
+                            }
+                            a11y.scheduleInspectBurst();
+                            ForceStopCoordinator.Result res = coordinator.awaitCurrent(PER_APP_TIMEOUT_MS);
+                            switch (res) {
+                                case FORCE_STOPPED:
+                                    forceStoppedCount++;
+                                    appendDetail(detail, label + ": 已强行停止");
+                                    break;
+                                case ALREADY_STOPPED:
+                                    alreadyStoppedCount++;
+                                    appendDetail(detail, label + ": 已停止");
+                                    break;
+                                case CANCELLED:
+                                    return;
+                                default:
+                                    timeoutCount++;
+                                    appendDetail(detail, label + ": 超时跳过");
+                                    break;
+                            }
+                            sleepQuietly(180L);
                         }
-                        sleepQuietly(180L);
                     }
                 }
             }
 
-            // 5. Fallback background kill
-            if (am != null) {
+            // 5. Fallback background kill (skip duplicate noise when Root already stopped them cleanly)
+            if (am != null && !rootActive) {
                 for (String pkg : installedTargets) {
                     try {
                         am.killBackgroundProcesses(pkg);
@@ -337,7 +373,9 @@ public class CloseTaskService extends Service {
 
             // 6. Return Home
             if (spec.goHome && !screenLocked) {
-                if (a11y != null) {
+                if (rootActive) {
+                    RootHelper.goHome();
+                } else if (a11y != null) {
                     a11y.performHome();
                 } else {
                     Intent home = new Intent(Intent.ACTION_MAIN)
@@ -348,7 +386,7 @@ public class CloseTaskService extends Service {
                     } catch (Exception ignored) {
                     }
                 }
-                sleepQuietly(380L);
+                sleepQuietly(320L);
             }
 
             // 7. Lock Screen
@@ -357,13 +395,15 @@ public class CloseTaskService extends Service {
                 lockResult = "未启用锁屏";
             } else if (screenLocked) {
                 lockResult = "已处于锁屏";
+            } else if (rootActive && RootHelper.sleepScreen()) {
+                lockResult = "已 Root 锁屏";
             } else if (a11y != null && a11y.performLockScreen()) {
                 lockResult = "已无障碍锁屏";
             } else if (lockWithDeviceAdmin()) {
                 lockResult = "已设备管理器锁屏";
             } else {
                 lockResult = "未授权锁屏";
-                appendDetail(detail, "请开启无障碍服务以支持锁屏");
+                appendDetail(detail, wantRoot ? "请检查 Root 授权或开启无障碍备用" : "请开启无障碍服务以支持锁屏");
             }
 
             if (skippedNotRecent > 0) {

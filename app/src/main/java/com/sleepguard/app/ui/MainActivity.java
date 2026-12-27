@@ -34,6 +34,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -53,6 +54,7 @@ import com.sleepguard.app.service.CountdownOverlayService;
 import com.sleepguard.app.util.AlarmScheduler;
 import com.sleepguard.app.util.CrashLogger;
 import com.sleepguard.app.util.PermissionHelper;
+import com.sleepguard.app.util.RootHelper;
 import com.sleepguard.app.update.SleepGuardUpdateChecker;
 import com.sleepguard.app.BuildConfig;
 import com.google.android.material.badge.BadgeDrawable;
@@ -75,6 +77,7 @@ public class MainActivity extends AppCompatActivity {
     private SleepGuardPrefs prefs;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService appLoader = Executors.newSingleThreadExecutor();
+    private final ExecutorService rootExecutor = Executors.newSingleThreadExecutor();
     private final SimpleDateFormat clockFmt = new SimpleDateFormat("HH:mm:ss", Locale.CHINA);
     private final SimpleDateFormat logTimeFmt = new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA);
 
@@ -85,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
     private BottomNavigationView bottomNav;
     private TextView tvHeaderTitle;
     private TextView tvHeaderSubtitle;
+    private TextView tvHeaderBadge;
 
     // Timer page
     private MaterialCardView cardPermBanner;
@@ -116,6 +120,9 @@ public class MainActivity extends AppCompatActivity {
     private boolean onlyShowSelected = false;
 
     // Settings page
+    private TextView tvPermIntro;
+    private MaterialButtonToggleGroup toggleExecMode;
+    private View layoutRootActions;
     private LinearLayout containerPermissions;
     private TextView tvOemCardTitle;
     private MaterialSwitch swOverlayPill;
@@ -133,6 +140,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvUpdateStatus;
     private TextView tvUpdateRoute;
 
+    private boolean updatingModeToggle = false;
+    private volatile boolean rootActionBusy = false;
     private long selectedDurationMillis = 30L * 60_000L;
 
     private final ActivityResultLauncher<String> notificationPermLauncher =
@@ -155,11 +164,29 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         View rootMain = findViewById(R.id.root_main);
+        bottomNav = findViewById(R.id.bottom_nav);
+        // Apply status bar insets on rootMain and navigation bar insets ONLY ONCE on bottomNav
+        // so Material 3 BottomNavigationView never double-pads the bottom bar.
         ViewCompat.setOnApplyWindowInsetsListener(rootMain, (v, windowInsets) -> {
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return windowInsets;
+            v.setPadding(bars.left, bars.top, bars.right, 0);
+            if (bottomNav != null) {
+                bottomNav.setPadding(0, 0, 0, bars.bottom);
+            }
+            return WindowInsetsCompat.CONSUMED;
         });
+        ViewCompat.setOnApplyWindowInsetsListener(bottomNav, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(0, 0, 0, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        bottomNav.setMinimumHeight(0);
+        if (bottomNav.getChildCount() > 0) {
+            View menuView = bottomNav.getChildAt(0);
+            int minBarPx = Math.round(getResources().getDisplayMetrics().density * 56f);
+            menuView.setMinimumHeight(minBarPx);
+            menuView.setPadding(0, 0, 0, 0);
+        }
 
         prefs = new SleepGuardPrefs(this);
         selectedDurationMillis = prefs.getLastPresetMinutes() * 60_000L;
@@ -185,6 +212,19 @@ public class MainActivity extends AppCompatActivity {
         refreshLogsUi();
         refreshCrashLogUi();
         refreshUpdateUi();
+        if (prefs.isRootMode() && RootHelper.getCachedRootStatus() == null && !rootActionBusy) {
+            rootActionBusy = true;
+            rootExecutor.execute(() -> {
+                RootHelper.isRootGranted(RootHelper.DEFAULT_CHECK_TIMEOUT_MS);
+                uiHandler.post(() -> {
+                    rootActionBusy = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        refreshPermissionsUi();
+                        refreshTimerStaticCards();
+                    }
+                });
+            });
+        }
         uiHandler.removeCallbacks(uiTicker);
         uiHandler.postDelayed(uiTicker, 1000L);
     }
@@ -199,12 +239,14 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         uiHandler.removeCallbacksAndMessages(null);
         appLoader.shutdownNow();
+        rootExecutor.shutdownNow();
         super.onDestroy();
     }
 
     private void bindViews() {
         tvHeaderTitle = findViewById(R.id.tv_header_title);
         tvHeaderSubtitle = findViewById(R.id.tv_header_subtitle);
+        tvHeaderBadge = findViewById(R.id.tv_header_badge);
         bottomNav = findViewById(R.id.bottom_nav);
         pageTimer = findViewById(R.id.page_timer);
         pageSchedules = findViewById(R.id.page_schedules);
@@ -232,6 +274,9 @@ public class MainActivity extends AppCompatActivity {
         chipFilterSelected = findViewById(R.id.chip_filter_selected);
         tvAppsCount = findViewById(R.id.tv_apps_count);
 
+        tvPermIntro = findViewById(R.id.tv_perm_intro);
+        toggleExecMode = findViewById(R.id.toggle_exec_mode);
+        layoutRootActions = findViewById(R.id.layout_root_actions);
         containerPermissions = findViewById(R.id.container_permissions);
         tvOemCardTitle = findViewById(R.id.tv_oem_card_title);
         swOverlayPill = findViewById(R.id.sw_overlay_pill);
@@ -522,8 +567,16 @@ public class MainActivity extends AppCompatActivity {
 
     private List<String> getMissingCorePermissions() {
         List<String> missing = new ArrayList<>();
-        if (!PermissionHelper.isAccessibilityEnabled(this)) {
-            missing.add("无障碍");
+        boolean rootMode = prefs.isRootMode();
+        if (rootMode) {
+            Boolean cached = RootHelper.getCachedRootStatus();
+            if (cached == null || !cached) {
+                missing.add(cached == null ? "Root 待检测" : "Root 授权");
+            }
+        } else {
+            if (!PermissionHelper.isAccessibilityEnabled(this)) {
+                missing.add("无障碍");
+            }
         }
         if (!PermissionHelper.canDrawOverlays(this)) {
             missing.add("悬浮窗");
@@ -541,13 +594,49 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showPermissionGuideDialog() {
+        if (!prefs.isModeSelected()) {
+            showModeChooserDialog();
+            return;
+        }
+        if (prefs.isRootMode()) {
+            Boolean cached = RootHelper.getCachedRootStatus();
+            if (cached == null || !cached) {
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("已 Root 路径：授权超级用户")
+                        .setMessage("Root 模式下无需开启无障碍服务，将直接通过 su 执行 am force-stop 强行停止与 KEYCODE_SLEEP 锁屏（锁屏状态下同样有效）。\n\n点击「检测 / 申请 Root」在 Magisk / KernelSU / APatch 中授予权限。")
+                        .setNegativeButton("切换为未 Root", (d, w) -> {
+                            prefs.setRootMode(false);
+                            refreshPermissionsUi();
+                            refreshTimerStaticCards();
+                        })
+                        .setPositiveButton("检测 / 申请 Root", (d, w) -> checkAndEnableRootMode(true))
+                        .show();
+                return;
+            }
+            if (!PermissionHelper.canDrawOverlays(this)
+                    || !PermissionHelper.isIgnoringBatteryOptimizations(this)
+                    || !PermissionHelper.canScheduleExactAlarms(this)
+                    || !PermissionHelper.areNotificationsEnabled(this)) {
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("一键通过 Root 授予辅助权限")
+                        .setMessage("检测到 Root 已授权！可直接用 Root 一键开启 Doze 白名单、悬浮窗、精确闹钟、通知与后台运行权限。")
+                        .setNegativeButton("稍后再说", null)
+                        .setPositiveButton("一键授权", (d, w) -> runRootGrantAll())
+                        .show();
+                return;
+            }
+            Toast.makeText(this, "Root 模式所有核心权限均已就绪！", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        // Non-Root guided path
         if (!PermissionHelper.isAccessibilityEnabled(this)) {
             new MaterialAlertDialogBuilder(this)
-                    .setTitle("1. 开启无障碍服务")
-                    .setMessage("用于自动强行停止勾选的应用并执行保留指纹/面容解锁的锁屏。\n\n若在小米澎湃 OS 4 上提示“受限制的设置”，请先点「应用信息」右上角 ⋮ → 允许受限制的设置。")
+                    .setTitle("1. 开启无障碍服务（未 Root 模式）")
+                    .setMessage("用于自动强行停止勾选的应用并执行保留指纹/面容解锁的锁屏。\n\n若在小米澎湃 OS 4 上提示“受限制的设置”，请先点「应用信息」右上角 ⋮ → 允许受限制的设置。\n\n若设备已 Root，可点「我有 Root」切换到免无障碍直达模式。")
                     .setNegativeButton("取消", null)
-                    .setNeutralButton("应用信息", (d, w) -> PermissionHelper.openAppDetailsSettings(this))
-                    .setPositiveButton("去开启", (d, w) -> PermissionHelper.openAccessibilitySettings(this))
+                    .setNeutralButton("我有 Root", (d, w) -> checkAndEnableRootMode(true))
+                    .setPositiveButton("去开启无障碍", (d, w) -> PermissionHelper.openAccessibilitySettings(this))
                     .show();
             return;
         }
@@ -578,6 +667,95 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         Toast.makeText(this, "所有核心权限均已开启！", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showModeChooserDialog() {
+        boolean hasSuHint = RootHelper.hasSuBinary();
+        String rootHint = hasSuHint ? "（检测到疑似 Root 环境）" : "（需要 Magisk / KernelSU / APatch）";
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("选择权限与执行路径")
+                .setMessage("请根据设备状态选择：\n\n"
+                        + "• 未 Root（无障碍）：适合普通手机，通过无障碍强行停止并锁屏。\n"
+                        + "• 已 Root（su 直达）" + rootHint + "：无需无障碍，直接静默强停与锁屏（息屏/锁屏状态同样有效），且支持一键授权全部辅助权限。\n\n后续可随时在「设置」中切换。")
+                .setNegativeButton("未 Root（无障碍）", (d, w) -> {
+                    prefs.setRootMode(false);
+                    refreshPermissionsUi();
+                    refreshTimerStaticCards();
+                    showPermissionGuideDialog();
+                })
+                .setPositiveButton("已 Root（su 直达）", (d, w) -> checkAndEnableRootMode(true))
+                .show();
+    }
+
+    private void checkAndEnableRootMode(boolean promptGrantIfOk) {
+        if (rootActionBusy) {
+            return;
+        }
+        rootActionBusy = true;
+        Toast.makeText(this, "正在检测 Root 授权…", Toast.LENGTH_SHORT).show();
+        rootExecutor.execute(() -> {
+            boolean granted = RootHelper.isRootGranted(RootHelper.DEFAULT_CHECK_TIMEOUT_MS);
+            uiHandler.post(() -> {
+                rootActionBusy = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (granted) {
+                    prefs.setRootMode(true);
+                    refreshPermissionsUi();
+                    refreshTimerStaticCards();
+                    if (promptGrantIfOk) {
+                        new MaterialAlertDialogBuilder(this)
+                                .setTitle("Root 授权成功")
+                                .setMessage("已切换为「已 Root（su 直达）」模式，无需开启无障碍服务。\n\n是否立即使用 Root 一键开启电源白名单、悬浮窗、精确闹钟与通知权限？")
+                                .setNegativeButton("稍后再说", null)
+                                .setPositiveButton("一键授权", (d, w) -> runRootGrantAll())
+                                .show();
+                    } else {
+                        Toast.makeText(this, "Root 已授权（uid=0）", Toast.LENGTH_SHORT).show();
+                    }
+                } else {
+                    prefs.setRootMode(false);
+                    refreshPermissionsUi();
+                    refreshTimerStaticCards();
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("未获取到 Root 权限")
+                            .setMessage("未能通过 su 获得 uid=0 授权（可能设备未 Root，或在 Magisk / KernelSU / APatch 中拒绝了请求）。\n\n已保持在「未 Root（无障碍）」模式。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("去开启无障碍", (d, w) -> showPermissionGuideDialog())
+                            .show();
+                }
+            });
+        });
+    }
+
+    private void runRootGrantAll() {
+        if (rootActionBusy) {
+            return;
+        }
+        rootActionBusy = true;
+        Toast.makeText(this, "正在通过 Root 授权辅助权限…", Toast.LENGTH_SHORT).show();
+        final Context appCtx = getApplicationContext();
+        rootExecutor.execute(() -> {
+            RootHelper.GrantSummary summary = RootHelper.grantSelfPermissions(appCtx);
+            uiHandler.post(() -> {
+                rootActionBusy = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                refreshPermissionsUi();
+                refreshTimerStaticCards();
+                if (!summary.rootAvailable) {
+                    Toast.makeText(this, "Root 授权不可用，请先在管理器中允许息屏管家", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String msg = "已成功授权 " + summary.successCount + " / " + summary.totalCount + " 项权限。";
+                if (!summary.failedLabels.isEmpty()) {
+                    msg += "\n未生效：" + String.join("、", summary.failedLabels) + "（部分系统需手动开启）";
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            });
+        });
     }
 
     private void requestNotificationPermission() {
@@ -936,6 +1114,21 @@ public class MainActivity extends AppCompatActivity {
                 : "国产系统保活直达（已适配澎湃 OS 4）");
 
         findViewById(R.id.btn_guide_permissions).setOnClickListener(v -> showPermissionGuideDialog());
+        toggleExecMode.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
+            if (!isChecked || updatingModeToggle) {
+                return;
+            }
+            if (checkedId == R.id.btn_mode_root) {
+                checkAndEnableRootMode(true);
+            } else if (checkedId == R.id.btn_mode_non_root) {
+                prefs.setRootMode(false);
+                refreshPermissionsUi();
+                refreshTimerStaticCards();
+                Toast.makeText(this, "已切换为未 Root（无障碍）模式", Toast.LENGTH_SHORT).show();
+            }
+        });
+        findViewById(R.id.btn_root_detect).setOnClickListener(v -> checkAndEnableRootMode(false));
+        findViewById(R.id.btn_root_grant_all).setOnClickListener(v -> runRootGrantAll());
         findViewById(R.id.btn_miui_power).setOnClickListener(v -> PermissionHelper.openXiaomiPowerKeeper(this));
         findViewById(R.id.btn_miui_perm).setOnClickListener(v -> PermissionHelper.openXiaomiPermEditor(this));
         findViewById(R.id.btn_miui_autostart).setOnClickListener(v -> PermissionHelper.openOemAutostartSettings(this));
@@ -1078,7 +1271,70 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshPermissionsUi() {
+        boolean rootMode = prefs.isRootMode();
+        updatingModeToggle = true;
+        try {
+            toggleExecMode.check(rootMode ? R.id.btn_mode_root : R.id.btn_mode_non_root);
+        } finally {
+            updatingModeToggle = false;
+        }
+        layoutRootActions.setVisibility(rootMode ? View.VISIBLE : View.GONE);
+        if (tvHeaderBadge != null) {
+            tvHeaderBadge.setText(rootMode ? "Root 直达" : "免 Root");
+        }
+        if (swForceStop != null) {
+            swForceStop.setText(rootMode ? "通过 Root 静默强行停止所选应用" : "通过无障碍强行停止所选应用");
+        }
+        if (tvPermIntro != null) {
+            tvPermIntro.setText(rootMode
+                    ? "当前为【已 Root（su 直达）】路径：无需开启无障碍，支持锁屏状态下静默强停与一键授权。"
+                    : "当前为【未 Root（无障碍）】路径：已针对小米澎湃 OS 4 优化，请优先开启下方核心权限。");
+        }
+
         containerPermissions.removeAllViews();
+        if (rootMode) {
+            Boolean cachedRoot = RootHelper.getCachedRootStatus();
+            boolean rootOk = cachedRoot != null && cachedRoot;
+            String rootDesc = cachedRoot == null
+                    ? (RootHelper.hasSuBinary() ? "检测到疑似 su 环境，请点击「检测」完成授权确认。" : "点击「检测」向 Magisk / KernelSU / APatch 申请授权。")
+                    : (rootOk ? "已获得 uid=0 权限：直接执行 am force-stop 与息屏锁屏。" : "未获得授权，若执行时失败将自动回退免 Root 方式。");
+            addPermRow("Root 超级用户权限（核心）",
+                    rootDesc,
+                    rootOk,
+                    () -> checkAndEnableRootMode(false));
+
+            addPermRow("悬浮窗权限（核心）",
+                    "可用上方「一键 Root 授权权限」直接开启；用于在刷视频/直播时弹窗提醒剩余时间。",
+                    PermissionHelper.canDrawOverlays(this),
+                    () -> PermissionHelper.openOverlaySettings(this));
+
+            addPermRow("后台电源无限制（Doze 白名单）",
+                    "可用一键 Root 授权加入白名单；澎湃 OS 建议同时在省电策略设为「无限制」。",
+                    PermissionHelper.isIgnoringBatteryOptimizations(this),
+                    () -> PermissionHelper.openBatteryOptimizationSettings(this));
+
+            addPermRow("闹钟与提醒权限（核心）",
+                    "确保倒计时与定时计划在息屏休眠下也能准点触发（支持 Root 一键授权）。",
+                    PermissionHelper.canScheduleExactAlarms(this),
+                    () -> PermissionHelper.openExactAlarmSettings(this));
+
+            addPermRow("通知权限（核心）",
+                    "显示倒计时通知及「+5 分钟 / 取消」操作按钮（支持 Root 一键授权）。",
+                    PermissionHelper.areNotificationsEnabled(this),
+                    this::requestNotificationPermission);
+
+            addPermRow("使用情况访问（可选）",
+                    "开启后可勾选「仅检查近 12 小时用过的应用」，大幅加快多软件关闭速度。",
+                    PermissionHelper.hasUsageStatsAccess(this),
+                    () -> PermissionHelper.openUsageAccessSettings(this));
+
+            addPermRow("无障碍服务（Root 模式无需开启）",
+                    "仅在 Root 授权失效时作备用回退，平时可保持关闭。",
+                    PermissionHelper.isAccessibilityEnabled(this),
+                    () -> PermissionHelper.openAccessibilitySettings(this));
+            return;
+        }
+
         addPermRow("无障碍服务（核心）",
                 "自动强行停止目标应用并执行保留指纹/面容解锁的锁屏。侧载变灰时先去应用信息允许受限制的设置。",
                 PermissionHelper.isAccessibilityEnabled(this),

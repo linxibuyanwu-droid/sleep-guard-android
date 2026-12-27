@@ -20,4 +20,10 @@
         <item name="cardCornerRadius">18dp</item>
         <item name="cardElevation">0dp</item>
     </style>
+
+    <style name="SgNavActiveIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:width">54dp</item>
+        <item name="android:height">28dp</item>
+        <item name="android:color">@color/sg_primary_soft</item>
+    </style>
 </resources>

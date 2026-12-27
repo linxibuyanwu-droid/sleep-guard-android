@@ -160,4 +160,33 @@ public class SleepGuardCoreTest {
         assertEquals(2, recBack.forceStoppedCount);
         assertEquals("已无障碍锁屏", recBack.lockResult);
     }
+
+    @Test
+    public void rootCommandBuilderValidatesPackagesAndOutputs() {
+        assertTrue(RootCommandBuilder.isRootIdOutput("uid=0(root) gid=0(root) groups=0(root)"));
+        assertTrue(RootCommandBuilder.isRootIdOutput("uid=0"));
+        assertFalse(RootCommandBuilder.isRootIdOutput("uid=2000(shell) gid=2000(shell)"));
+        assertFalse(RootCommandBuilder.isRootIdOutput(""));
+        assertFalse(RootCommandBuilder.isRootIdOutput(null));
+
+        assertEquals("am force-stop com.ss.android.ugc.aweme",
+                RootCommandBuilder.forceStopCommand("com.ss.android.ugc.aweme"));
+        assertEquals("input keyevent 223", RootCommandBuilder.sleepScreenCommand());
+        assertEquals("input keyevent 3", RootCommandBuilder.goHomeCommand());
+
+        List<RootCommandBuilder.GrantStep> steps35 = RootCommandBuilder.buildSelfGrantSteps("com.sleepguard.app", 35);
+        assertTrue(steps35.size() >= 7);
+        assertTrue(steps35.stream().anyMatch(s -> s.command.contains("deviceidle whitelist +com.sleepguard.app")));
+        assertTrue(steps35.stream().anyMatch(s -> s.command.contains("POST_NOTIFICATIONS")));
+        assertTrue(steps35.stream().anyMatch(s -> s.command.contains("SCHEDULE_EXACT_ALARM")));
+
+        List<RootCommandBuilder.GrantStep> steps28 = RootCommandBuilder.buildSelfGrantSteps("com.sleepguard.app", 28);
+        assertFalse(steps28.stream().anyMatch(s -> s.command.contains("POST_NOTIFICATIONS")));
+        assertFalse(steps28.stream().anyMatch(s -> s.command.contains("SCHEDULE_EXACT_ALARM")));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rootCommandBuilderRejectsShellInjection() {
+        RootCommandBuilder.forceStopCommand("com.ss.android.ugc.aweme; rm -rf /");
+    }
 }

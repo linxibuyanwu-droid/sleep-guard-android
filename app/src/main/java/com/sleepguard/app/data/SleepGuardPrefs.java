@@ -45,6 +45,9 @@ public final class SleepGuardPrefs {
     private static final String KEY_MILESTONES_CSV = "opt_milestones_csv";
     private static final String KEY_OVERLAY_X = "overlay_pos_x";
     private static final String KEY_OVERLAY_Y = "overlay_pos_y";
+    private static final String KEY_ROOT_MODE = "opt_root_mode";
+    private static final String KEY_MODE_SELECTED = "opt_mode_selected";
+    private static final String KEY_ROOT_AUTO_FALLBACK = "opt_root_auto_fallback";
 
     private static final int MAX_LOGS = 50;
 
@@ -211,6 +214,29 @@ public final class SleepGuardPrefs {
 
     public void saveOverlayPosition(int x, int y) {
         prefs.edit().putInt(KEY_OVERLAY_X, x).putInt(KEY_OVERLAY_Y, y).apply();
+    }
+
+    public boolean isRootMode() {
+        return prefs.getBoolean(KEY_ROOT_MODE, false);
+    }
+
+    public void setRootMode(boolean enabled) {
+        prefs.edit()
+                .putBoolean(KEY_ROOT_MODE, enabled)
+                .putBoolean(KEY_MODE_SELECTED, true)
+                .apply();
+    }
+
+    public boolean isModeSelected() {
+        return prefs.getBoolean(KEY_MODE_SELECTED, false);
+    }
+
+    public boolean isRootAutoFallback() {
+        return prefs.getBoolean(KEY_ROOT_AUTO_FALLBACK, true);
+    }
+
+    public void setRootAutoFallback(boolean enabled) {
+        prefs.edit().putBoolean(KEY_ROOT_AUTO_FALLBACK, enabled).apply();
     }
 
     public int getLastPresetMinutes() {
