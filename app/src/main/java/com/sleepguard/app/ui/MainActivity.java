@@ -180,13 +180,9 @@ public class MainActivity extends AppCompatActivity {
             v.setPadding(0, 0, 0, bars.bottom);
             return WindowInsetsCompat.CONSUMED;
         });
-        bottomNav.setMinimumHeight(0);
-        if (bottomNav.getChildCount() > 0) {
-            View menuView = bottomNav.getChildAt(0);
-            int minBarPx = Math.round(getResources().getDisplayMetrics().density * 56f);
-            menuView.setMinimumHeight(minBarPx);
-            menuView.setPadding(0, 0, 0, 0);
-        }
+        // IMPORTANT: never set minHeight to 0 on Material BottomNavigationView.
+        // In material-1.12.0, makeMinHeightSpec() skips EXACTLY conversion when minHeight <= 0,
+        // causing BottomNavigationMenuView.onMeasure() to consume the entire screen height.
 
         prefs = new SleepGuardPrefs(this);
         selectedDurationMillis = prefs.getLastPresetMinutes() * 60_000L;
